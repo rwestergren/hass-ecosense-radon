@@ -1,4 +1,7 @@
+from datetime import datetime, timezone
+
 from homeassistant.components.sensor import (
+    SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
     SensorStateClass,
@@ -36,6 +39,11 @@ SENSORS: tuple[SensorEntityDescription, ...] = (
     SensorEntityDescription(
         key="alert_level",
         name="Alert Level",
+    ),
+    SensorEntityDescription(
+        key="last_measurement_time",
+        name="Last Measurement",
+        device_class=SensorDeviceClass.TIMESTAMP,
     ),
 )
 
@@ -162,6 +170,17 @@ class EcoSenseRadonSensor(CoordinatorEntity, SensorEntity):
             return None
 
         key = self.entity_description.key
+        if key == "last_measurement_time":
+            raw_time = device_data.get("last_radon_update_time")
+            if not isinstance(raw_time, str):
+                return None
+            try:
+                measured_at = datetime.fromisoformat(raw_time.strip())
+                if measured_at.tzinfo is None:
+                    measured_at = measured_at.replace(tzinfo=timezone.utc)
+                return measured_at.astimezone(timezone.utc)
+            except (ValueError, OverflowError):
+                return None
 
         if key == "radon_level":
             try:
