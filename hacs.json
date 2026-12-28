@@ -1,4 +1,7 @@
 {
   "name": "EcoSense Radon",
-  "country": ["US"]
+  "country": ["US"],
+  "zip_release": true,
+  "filename": "ecosense_radon.zip",
+  "hide_default_branch": true
 }

@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump
+        type: choice
+        required: true
+        default: patch
+        options: [patch, minor, major]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Require master branch
+        if: github.ref != 'refs/heads/master'
+        run: |
+          echo "::error::Releases must run from master."
+          exit 1
+
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require successful lint for this commit
+        run: |
+          lint=$(gh run list --workflow lint.yml --branch master --commit "$GITHUB_SHA" \
+            --event push --limit 1 --json status,conclusion,url --jq '.[0] // {}')
+          if ! jq -e '.status == "completed" and .conclusion == "success"' <<< "$lint" > /dev/null; then
+            echo "::error::Lint must pass for $GITHUB_SHA before releasing. $(jq -r '.url // empty' <<< "$lint")"
+            exit 1
+          fi
+
+      - name: Compute next version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          latest=$(git tag --list 'v*' --sort=version:refname |
+            sed -nE '/^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$/p' | tail -n 1)
+          if [[ -n "$latest" ]]; then
+            if [[ $(git rev-parse "refs/tags/$latest^{commit}") == "$GITHUB_SHA" ]]; then
+              echo "::error::This commit is already released as $latest."
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "refs/tags/$latest" "$GITHUB_SHA"; then
+              echo "::error::The release commit must include $latest."
+              exit 1
+            fi
+          fi
+
+          version=${latest#v}
+          IFS=. read -r major minor patch <<< "${version:-0.0.0}"
+          case "$BUMP" in
+            patch) tag="v$major.$minor.$((patch + 1))" ;;
+            minor) tag="v$major.$((minor + 1)).0" ;;
+            major) tag="v$((major + 1)).0.0" ;;
+            *) echo "::error::Invalid version bump."; exit 1 ;;
+          esac
+          echo "Next release: $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Package integration for HACS
+        id: package
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          filename=$(jq -er '.filename' hacs.json)
+          mkdir "$RUNNER_TEMP/integration"
+          git archive HEAD:custom_components/ecosense_radon | tar -x -C "$RUNNER_TEMP/integration"
+          cd "$RUNNER_TEMP/integration"
+          jq -e --arg version "${TAG#v}" '
+            if .version == "0.0.0" then .version = $version
+            else error("Expected the 0.0.0 development placeholder in manifest.json") end
+          ' manifest.json > manifest.tmp
+          mv manifest.tmp manifest.json
+          zip -qr "$RUNNER_TEMP/$filename" .
+          echo "archive=$RUNNER_TEMP/$filename" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub release
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          LATEST: ${{ steps.version.outputs.latest }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: |
+          args=(--target "$GITHUB_SHA" --title "$TAG" --generate-notes)
+          if [[ -n "$LATEST" ]]; then
+            args+=(--notes-start-tag "$LATEST")
+          fi
+          gh release create "$TAG" "$ARCHIVE" "${args[@]}"
+          echo "Created [$TAG]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG) at \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"

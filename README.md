@@ -30,7 +30,12 @@ This custom integration connects EcoSense cloud-connected radon monitors to Home
 
 ### **Manual**
 
-Copy the `custom_components/ecosense_radon/` folder into your Home Assistant `custom_components/` directory and restart Home Assistant.
+1. Download `ecosense_radon.zip` from the [latest release](https://github.com/rwestergren/hass-ecosense-radon/releases/latest).
+2. Extract it into `custom_components/ecosense_radon/` in your Home Assistant configuration directory. `manifest.json` should be directly inside that folder.
+3. Restart Home Assistant.
+
+For older releases without `ecosense_radon.zip`, extract **Source code (zip)** and copy
+`custom_components/ecosense_radon/` into your Home Assistant `custom_components/` directory before restarting.
 
 ## Configuration
 
@@ -95,3 +100,13 @@ logger:
 ## Contributing
 
 Pull requests are welcome! Please follow the code style enforced by `ruff`.
+
+### Releases
+
+Once **Lint** passes on `master`, open [Actions → Release](https://github.com/rwestergren/hass-ecosense-radon/actions/workflows/release.yml) → **Run workflow**.
+Select `master` and choose **patch** (default), **minor**, or **major**.
+
+The workflow calculates the next version from the highest stable `vX.Y.Z` tag,
+tags the selected commit, and publishes a GitHub release with generated notes and `ecosense_radon.zip`.
+The repository and GitHub's source archives use `0.0.0` as a development placeholder.
+Only the integration ZIP gets the release version, so releasing never writes to `master`.
